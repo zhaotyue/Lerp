@@ -122,6 +122,7 @@ android {
     compose = false
     viewBinding = false
     buildConfig = true
+    resValues = true
   }
   packaging {
     resources {
