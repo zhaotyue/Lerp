@@ -258,41 +258,112 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -f "release-keystore.jks" ] && [ -f "keystore.properties" ]; then
-            echo "检测到仓库内已存在签名配置，跳过 Secrets 注入。"
-            exit 0
-          fi
-
-          if [ -z "$KEYSTORE_BASE64" ] && [ -z "$KEYSTORE_PASSWORD" ] && [ -z "$KEY_ALIAS" ] && [ -z "$KEY_PASSWORD" ]; then
-            echo "提示：未配置 GitHub Secrets 签名参数，本次 Release 构建将回退使用 debug 签名。"
-            exit 0
-          fi
-
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "错误：GitHub Secrets 签名配置不完整，请同时提供 KEYSTORE_BASE64、KEYSTORE_PASSWORD、KEY_ALIAS 和 KEY_PASSWORD。"
-            exit 1
-          fi
-
           python3 - << 'PYEOF'
           import base64
           import os
+          import secrets
+          import shutil
+          import subprocess
+          import sys
 
-          raw_b64 = os.environ["KEYSTORE_BASE64"].strip()
-          with open("release-keystore.jks", "wb") as f:
-              f.write(base64.b64decode(raw_b64))
+          repo_root = os.getcwd()
+          gh_env = os.environ["GITHUB_ENV"]
+          temp_ks = os.path.join(repo_root, "my-upload-key.jks")
 
-          def escape_prop(val: str) -> str:
-              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+          def write_env(mapping):
+              with open(gh_env, "a", encoding="utf-8", newline="\n") as f:
+                  for k, v in mapping.items():
+                      delim = f"EOF_{secrets.token_hex(8)}"
+                      while delim in v:
+                          delim = f"EOF_{secrets.token_hex(8)}"
+                      f.write(f"{k}<<{delim}\n{v}\n{delim}\n")
 
-          with open("keystore.properties", "w", encoding="utf-8", newline="\n") as f:
-              f.write(f"storePassword={escape_prop(os.environ['KEYSTORE_PASSWORD'])}\n")
-              f.write(f"keyAlias={escape_prop(os.environ['KEY_ALIAS'])}\n")
-              f.write(f"keyPassword={escape_prop(os.environ['KEY_PASSWORD'])}\n")
+          def mark_temp():
+              with open(".ci-temp-signing", "w", encoding="utf-8", newline="\n") as f:
+                  f.write("1\n")
 
-          with open(".ci-temp-signing", "w", encoding="utf-8") as f:
-              f.write("1\n")
+          def ensure_upload_alias(ks_path, store_pass, key_alias, key_pass):
+              if not key_alias or key_alias == "upload":
+                  return
+              subprocess.run(
+                  [
+                      "keytool", "-changealias",
+                      "-keystore", ks_path,
+                      "-storepass", store_pass,
+                      "-alias", key_alias,
+                      "-destalias", "upload",
+                      "-keypass", key_pass,
+                  ],
+                  check=True,
+              )
+
+          def parse_properties(path):
+              props = {}
+              with open(path, "r", encoding="utf-8") as f:
+                  for raw_line in f:
+                      line = raw_line.strip()
+                      if not line or line.startswith("#") or "=" not in line:
+                          continue
+                      k, v = line.split("=", 1)
+                      v = v.strip().replace("\\r", "\r").replace("\\n", "\n").replace("\\\\", "\\")
+                      props[k.strip()] = v
+              return props
+
+          ks_b64 = os.environ.get("KEYSTORE_BASE64", "").strip()
+          ks_pass = os.environ.get("KEYSTORE_PASSWORD", "")
+          k_alias = os.environ.get("KEY_ALIAS", "")
+          k_pass = os.environ.get("KEY_PASSWORD", "")
+
+          repo_ks = os.path.join(repo_root, "release-keystore.jks")
+          repo_props = os.path.join(repo_root, "keystore.properties")
+
+          if os.path.isfile(repo_ks) and os.path.isfile(repo_props):
+              props = parse_properties(repo_props)
+              s_pass = props.get("storePassword", "")
+              a_name = props.get("keyAlias", "upload")
+              p_pass = props.get("keyPassword", "")
+              if not s_pass or not p_pass:
+                  print("错误：keystore.properties 缺少 storePassword 或 keyPassword。", file=sys.stderr)
+                  sys.exit(1)
+              shutil.copy2(repo_ks, temp_ks)
+              mark_temp()
+              ensure_upload_alias(temp_ks, s_pass, a_name, p_pass)
+              write_env({"KEYSTORE_PATH": temp_ks, "STORE_PASSWORD": s_pass, "KEY_PASSWORD": p_pass})
+              print("检测到仓库内签名配置，已注入正式 Release 签名参数。")
+          elif ks_b64 or ks_pass or k_alias or k_pass:
+              if not (ks_b64 and ks_pass and k_alias and k_pass):
+                  print("错误：GitHub Secrets 签名配置不完整，请同时提供 KEYSTORE_BASE64、KEYSTORE_PASSWORD、KEY_ALIAS 和 KEY_PASSWORD。", file=sys.stderr)
+                  sys.exit(1)
+              with open(temp_ks, "wb") as f:
+                  f.write(base64.b64decode(ks_b64))
+              mark_temp()
+              ensure_upload_alias(temp_ks, ks_pass, k_alias, k_pass)
+              write_env({"KEYSTORE_PATH": temp_ks, "STORE_PASSWORD": ks_pass, "KEY_PASSWORD": k_pass})
+              print("已从 GitHub Secrets 注入正式 Release 签名配置。")
+          elif os.path.isfile(temp_ks):
+              print("检测到仓库内已存在 my-upload-key.jks，将沿用环境变量签名参数。")
+          else:
+              fallback_pass = "android"
+              subprocess.run(
+                  [
+                      "keytool", "-genkeypair",
+                      "-keystore", temp_ks,
+                      "-storetype", "PKCS12",
+                      "-alias", "upload",
+                      "-keyalg", "RSA",
+                      "-keysize", "2048",
+                      "-validity", "10000",
+                      "-storepass", fallback_pass,
+                      "-keypass", fallback_pass,
+                      "-dname", "CN=Android Debug,O=Android,C=US",
+                      "-noprompt",
+                  ],
+                  check=True,
+              )
+              mark_temp()
+              write_env({"KEYSTORE_PATH": temp_ks, "STORE_PASSWORD": fallback_pass, "KEY_PASSWORD": fallback_pass})
+              print("提示：未配置 GitHub Secrets 签名参数，已生成临时 debug 证书用于本次 Release 打包（仅适合自用/测试）。")
           PYEOF
-          echo "已从 GitHub Secrets 注入正式 Release 签名配置。"
 
       - name: Build Release APK and collect artifacts
         shell: bash
@@ -370,7 +441,7 @@ jobs:
         shell: bash
         run: |
           if [ -f ".ci-temp-signing" ]; then
-            rm -f release-keystore.jks keystore.properties .ci-temp-signing
+            rm -f my-upload-key.jks release-keystore.jks keystore.properties .ci-temp-signing
           fi
 
       - name: Upload APK artifact
