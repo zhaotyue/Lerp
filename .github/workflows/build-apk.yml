@@ -1,0 +1,381 @@
+name: Build Slim APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: "应用显示名称（例如：随手记）"
+        required: true
+        default: "SlimApp"
+        type: string
+      package_name:
+        description: "应用包名（例如：com.yourname.slimapp）"
+        required: true
+        default: "com.example.slimapp"
+        type: string
+      abi:
+        description: "CPU 架构：arm64-v8a（默认，64位主流手机/N1，32位固件可切 armeabi-v7a 或 both）"
+        required: true
+        default: "arm64-v8a"
+        type: choice
+        options:
+          - arm64-v8a
+          - armeabi-v7a
+          - both
+      icon_path:
+        description: "图标路径（可留空，默认优先自动查找仓库根目录下的 ic_launcher / ic_app_icon / app_icon 图片）"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Validate inputs and build files
+        shell: bash
+        env:
+          INPUT_PKG_NAME: ${{ github.event.inputs.package_name }}
+        run: |
+          for req in "settings.gradle.kts" "build.gradle.kts" "app/build.gradle.kts"; do
+            if [ ! -f "$req" ]; then
+              echo "错误：缺少根级或模块级构建文件 $req"
+              exit 1
+            fi
+          done
+
+          PKG_NAME_VAL="${INPUT_PKG_NAME:-com.example.slimapp}"
+          python3 - "$PKG_NAME_VAL" << 'PYEOF'
+          import os
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+
+          pkg = sys.argv[1].strip()
+          forbidden_segments = {
+              # Kotlin keywords & soft/modifier keywords
+              "in", "is", "fun", "object", "class", "interface", "val", "var",
+              "when", "typealias", "as", "break", "continue", "do", "else",
+              "false", "for", "if", "null", "return", "super", "this", "throw",
+              "true", "try", "while", "data", "sealed", "annotation", "companion",
+              "inner", "enum", "suspend", "value", "internal", "lateinit",
+              "vararg", "crossinline", "noinline", "reified", "out",
+              # Java keywords (applicationId must also be valid Java package segments)
+              "abstract", "assert", "boolean", "byte", "case", "catch", "char",
+              "const", "default", "double", "extends", "final", "finally",
+              "float", "goto", "implements", "import", "instanceof", "int",
+              "long", "native", "new", "package", "private", "protected",
+              "public", "short", "static", "strictfp", "switch", "synchronized",
+              "throws", "transient", "void", "volatile",
+          }
+
+          parts = pkg.split(".")
+          if len(parts) < 2:
+              print(f"错误：包名格式不合法 ({pkg})，至少需要两级包名（如 com.example.app）", file=sys.stderr)
+              sys.exit(1)
+          for seg in parts:
+              if not re.match(r"^[a-z][a-z0-9_]*$", seg):
+                  print(f"错误：包名段不合法 ({seg})，请以小写字母开头，仅使用小写字母、数字或下划线", file=sys.stderr)
+                  sys.exit(1)
+              if seg in forbidden_segments:
+                  print(f"错误：包名段包含关键字 ({seg})，会导致编译或安装校验问题", file=sys.stderr)
+                  sys.exit(1)
+
+          layout_file = "app/src/main/res/layout/activity_main.xml"
+          if not os.path.exists(layout_file):
+              os.makedirs(os.path.dirname(layout_file), exist_ok=True)
+              xml_content = """<?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout
+              xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent">
+
+              <TextView
+                  android:id="@+id/tvTitle"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_gravity="center"
+                  android:textSize="22sp" />
+
+          </FrameLayout>
+          """
+              with open(layout_file, "w", encoding="utf-8", newline="\n") as f:
+                  f.write(xml_content.strip() + "\n")
+
+          strings_file = "app/src/main/res/values/strings.xml"
+          if os.path.isfile(strings_file):
+              with open(strings_file, "r", encoding="utf-8") as f:
+                  s_content = f.read()
+              try:
+                  root = ET.fromstring(s_content)
+                  has_app_name = any(
+                      el.tag == "string" and el.attrib.get("name") == "app_name"
+                      for el in root
+                  )
+              except ET.ParseError as exc:
+                  print(f"错误：{strings_file} XML 解析失败: {exc}", file=sys.stderr)
+                  sys.exit(1)
+
+              if has_app_name:
+                  comments = []
+                  def _mask_comment(match):
+                      comments.append(match.group(0))
+                      return f"__SLIM_XML_COMMENT_{len(comments) - 1}__"
+
+                  masked = re.sub(r"<!--.*?-->", _mask_comment, s_content, flags=re.DOTALL)
+                  elem_pat = re.compile(
+                      r'<string\b[^>]*\bname\s*=\s*["\']app_name["\'][^>]*>.*?</string>',
+                      flags=re.DOTALL,
+                  )
+                  parts_out = []
+                  last = 0
+                  for m in elem_pat.finditer(masked):
+                      start, end = m.start(), m.end()
+                      line_start = masked.rfind("\n", 0, start) + 1
+                      line_end_nl = masked.find("\n", end)
+                      line_end = len(masked) if line_end_nl == -1 else line_end_nl
+                      prefix = masked[line_start:start]
+                      suffix_no_nl = masked[end:line_end].rstrip("\r")
+                      if re.fullmatch(r"[ \t]*", prefix) and re.fullmatch(r"[ \t]*", suffix_no_nl):
+                          seg_start = line_start
+                          seg_end = line_end + 1 if line_end_nl != -1 else line_end
+                          if seg_start >= last:
+                              parts_out.append(masked[last:seg_start])
+                              last = seg_end
+                      else:
+                          if start >= last:
+                              parts_out.append(masked[last:start])
+                              last = end
+                  parts_out.append(masked[last:])
+                  cleaned_masked = "".join(parts_out)
+                  for idx, cmt in enumerate(comments):
+                      cleaned_masked = cleaned_masked.replace(f"__SLIM_XML_COMMENT_{idx}__", cmt)
+
+                  inner_check = re.sub(
+                      r"<\?xml[^?]*\?>|<resources\b[^>]*>|</resources>|\s+",
+                      "",
+                      cleaned_masked,
+                  )
+                  if inner_check == "":
+                      res_open = re.search(r"<resources\b([^>]*)>", s_content)
+                      attrs = res_open.group(1) if res_open else ""
+                      out_xml = f'<?xml version="1.0" encoding="utf-8"?>\n<resources{attrs}>\n</resources>\n'
+                  else:
+                      out_xml = cleaned_masked
+                  with open(strings_file, "w", encoding="utf-8", newline="\n") as f:
+                      f.write(out_xml)
+          PYEOF
+
+      - name: Resolve and apply icon
+        shell: bash
+        run: |
+          ICON_SRC="${{ github.event.inputs.icon_path }}"
+
+          if [ -z "$ICON_SRC" ]; then
+            CANDIDATES=$(find . -maxdepth 8 \
+              \( -name ".git" -o -name ".gradle" -o -name "build" -o -name "mipmap-*" -o -name "drawable*" -o -path "./.*" \) -prune \
+              -o -type f \( \
+                -iname "*.png" -o -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.webp" \
+              \) -print | sort)
+
+            ICON_SRC=$(printf '%s\n' "$CANDIDATES" | awk -F/ '
+              {
+                base = $NF
+                low = tolower(base)
+                if (low ~ /^(ic[-_]launcher|ic[-_]app[-_]icon|app[-_]icon)([_-][a-z0-9]+)?\.(png|jpg|jpeg|webp)$/ &&
+                    low !~ /(^|[_-])(foreground|round|monochrome|background|playstore|adaptive|small|large)([_-]|\.)/) {
+                  if ($0 ~ /^\.\/[^\/]+$/) {
+                    prio = 0
+                  } else if ($0 ~ /^\.\/app\/src\//) {
+                    prio = 1
+                  } else {
+                    prio = 2
+                  }
+                  printf "%d\t%s\n", prio, $0
+                }
+              }
+            ' | sort -k1,1n -k2,2 | head -n 1 | cut -f2- || true)
+          fi
+
+          if [ -z "$ICON_SRC" ] || [ ! -f "$ICON_SRC" ]; then
+            echo "错误：未找到可用启动图标文件。自动查找仅匹配文件名以 ic_launcher / ic_app_icon / app_icon 开头的图片（仓库根目录优先，并排除 foreground/round/monochrome/background/playstore/adaptive/small/large 图层）；若使用其他文件名，请在 icon_path 中填写仓库内相对路径。"
+            exit 1
+          fi
+
+          REPO_ROOT=$(pwd -P)
+          ABS_SRC=$(realpath -e "$ICON_SRC")
+          case "$ABS_SRC" in
+            "$REPO_ROOT"/*) ;;
+            *)
+              echo "错误：图标路径必须位于当前仓库目录内: $ICON_SRC"
+              exit 1
+              ;;
+          esac
+
+          EXT="${ICON_SRC##*.}"
+          EXT=$(printf '%s' "$EXT" | tr '[:upper:]' '[:lower:]')
+          case "$EXT" in
+            jpg|jpeg) OUT_NAME="ic_app_icon.jpg" ;;
+            webp) OUT_NAME="ic_app_icon.webp" ;;
+            png) OUT_NAME="ic_app_icon.png" ;;
+            *)
+              echo "错误：不支持的图标后缀 .$EXT"
+              exit 1
+              ;;
+          esac
+
+          TARGET="app/src/main/res/mipmap-xxxhdpi"
+          mkdir -p "$TARGET"
+          DST_FILE="$TARGET/$OUT_NAME"
+          ABS_DST=$(realpath -m "$DST_FILE")
+
+          echo "已选定图标: $ICON_SRC -> $DST_FILE"
+          if [ "$ABS_SRC" != "$ABS_DST" ]; then
+            rm -f app/src/main/res/mipmap-*/ic_app_icon.*
+            cp "$ICON_SRC" "$DST_FILE"
+          fi
+
+      - name: Configure release signing from Secrets
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -f "release-keystore.jks" ] && [ -f "keystore.properties" ]; then
+            echo "检测到仓库内已存在签名配置，跳过 Secrets 注入。"
+            exit 0
+          fi
+
+          if [ -z "$KEYSTORE_BASE64" ] && [ -z "$KEYSTORE_PASSWORD" ] && [ -z "$KEY_ALIAS" ] && [ -z "$KEY_PASSWORD" ]; then
+            echo "提示：未配置 GitHub Secrets 签名参数，本次 Release 构建将回退使用 debug 签名。"
+            exit 0
+          fi
+
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "错误：GitHub Secrets 签名配置不完整，请同时提供 KEYSTORE_BASE64、KEYSTORE_PASSWORD、KEY_ALIAS 和 KEY_PASSWORD。"
+            exit 1
+          fi
+
+          python3 - << 'PYEOF'
+          import base64
+          import os
+
+          raw_b64 = os.environ["KEYSTORE_BASE64"].strip()
+          with open("release-keystore.jks", "wb") as f:
+              f.write(base64.b64decode(raw_b64))
+
+          def escape_prop(val: str) -> str:
+              return val.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+
+          with open("keystore.properties", "w", encoding="utf-8", newline="\n") as f:
+              f.write(f"storePassword={escape_prop(os.environ['KEYSTORE_PASSWORD'])}\n")
+              f.write(f"keyAlias={escape_prop(os.environ['KEY_ALIAS'])}\n")
+              f.write(f"keyPassword={escape_prop(os.environ['KEY_PASSWORD'])}\n")
+
+          with open(".ci-temp-signing", "w", encoding="utf-8") as f:
+              f.write("1\n")
+          PYEOF
+          echo "已从 GitHub Secrets 注入正式 Release 签名配置。"
+
+      - name: Build Release APK and collect artifacts
+        shell: bash
+        env:
+          INPUT_APP_NAME: ${{ github.event.inputs.app_name }}
+          INPUT_PKG_NAME: ${{ github.event.inputs.package_name }}
+          INPUT_ABI: ${{ github.event.inputs.abi }}
+        run: |
+          APP_NAME_VAL="${INPUT_APP_NAME:-SlimApp}"
+          PKG_NAME_VAL="${INPUT_PKG_NAME:-com.example.slimapp}"
+
+          RAW_ABI=$(printf '%s' "${INPUT_ABI:-arm64-v8a}" | tr '[:upper:]' '[:lower:]' | xargs)
+          case "$RAW_ABI" in
+            both|armeabi-v7a|arm64-v8a) ABI_VAL="$RAW_ABI" ;;
+            *) ABI_VAL="arm64-v8a" ;;
+          esac
+
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+
+          "$GRADLE_CMD" assembleRelease \
+            -PAPP_NAME="$APP_NAME_VAL" \
+            -PAPP_ID="$PKG_NAME_VAL" \
+            -PABI_MODE="$ABI_VAL" \
+            --no-daemon
+
+          OUT_DIR="app/build/outputs/apk/release"
+          rm -rf artifacts-out
+          mkdir -p artifacts-out
+          python3 - "$APP_NAME_VAL" "$ABI_VAL" "$OUT_DIR" << 'PYEOF'
+          import glob
+          import os
+          import re
+          import shutil
+          import sys
+
+          app_name, abi_mode, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
+          safe_name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", app_name.strip())
+          safe_name = re.sub(r"\s+", "_", safe_name)
+          safe_name = re.sub(r"_+", "_", safe_name).strip("_") or "SlimApp"
+
+          apks = sorted(glob.glob(os.path.join(out_dir, "*.apk")))
+          if not apks:
+              print(f"错误：在 {out_dir} 下未找到编译产出的 APK 文件", file=sys.stderr)
+              sys.exit(1)
+
+          for apk in apks:
+              base = os.path.basename(apk)
+              abi_tag = ""
+              for candidate_abi in ("arm64-v8a", "armeabi-v7a"):
+                  if candidate_abi in base:
+                      abi_tag = candidate_abi
+                      break
+              if not abi_tag:
+                  abi_tag = abi_mode
+                  if len(apks) > 1:
+                      print(f"警告：检测到多份 APK 但文件名未包含具体 ABI 标签，回退使用 {abi_mode} 可能导致命名冲突（当前文件：{base}）")
+              if abi_tag not in base:
+                  name_part, ext_part = os.path.splitext(base)
+                  tagged_base = f"{name_part}-{abi_tag}{ext_part}"
+              else:
+                  tagged_base = base
+              target_apk = os.path.join("artifacts-out", f"{safe_name}_release_{tagged_base}")
+              shutil.copy2(apk, target_apk)
+              size = os.path.getsize(target_apk)
+              print(f"{target_apk} ({size} bytes)")
+          PYEOF
+
+      - name: Clean up temporary signing files
+        if: always()
+        shell: bash
+        run: |
+          if [ -f ".ci-temp-signing" ]; then
+            rm -f release-keystore.jks keystore.properties .ci-temp-signing
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-apk-output
+          path: artifacts-out/*.apk
+          if-no-files-found: error

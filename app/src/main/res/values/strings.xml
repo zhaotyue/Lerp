@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lerp</string>
+    <string name="app_subtitle">线性插值 / 比例换算计算器</string>
+    <string name="formula_expression">(Xc - X0) / (X1 - X0)  =  (Yc - Y0) / (Y1 - Y0)</string>
+    <string name="formula_hint">输入任意 5 个参数，留空 1 项即可自动求解</string>
+    <string name="axis_x_header">X 轴参数</string>
+    <string name="axis_y_header">Y 轴参数</string>
+    <string name="label_x0">X0（起点）</string>
+    <string name="label_y0">Y0（起点）</string>
+    <string name="label_xc">Xc（当前值）</string>
+    <string name="label_yc">Yc（当前值）</string>
+    <string name="label_x1">X1（终点）</string>
+    <string name="label_y1">Y1（终点）</string>
+    <string name="input_hint">留空则求解</string>
+    <string name="status_default">提示：填写任意 5 项后点击“计算并保存”</string>
+    <string name="status_cleared">已清空输入框，请填写任意 5 项参数</string>
+    <string name="status_history_cleared">已清空全部历史记录</string>
+    <string name="status_invalid_number">参数 %1$s 输入的不是有效数字</string>
+    <string name="status_all_filled">当前 6 项均已填写，请清空需要求解的 1 项后再计算</string>
+    <string name="status_not_enough">当前仅填写了 %1$d 项，请补全至 5 项（仅留空 1 项）</string>
+    <string name="status_solve_success">求解成功：%1$s = %2$s（已存入历史）</string>
+    <string name="status_restored">已回填历史记录（原求解项：%1$s）</string>
+    <string name="err_div_zero_yc">无法求解 Yc：X1 - X0 不能为 0</string>
+    <string name="err_div_zero_xc">无法求解 Xc：Y1 - Y0 不能为 0</string>
+    <string name="err_div_zero_x1">无法求解 X1：Yc - Y0 为 0 时比例恒为 0，X1 可为任意非 X0 值</string>
+    <string name="err_div_zero_y1">无法求解 Y1：Xc - X0 为 0 时比例恒为 0，Y1 可为任意非 Y0 值</string>
+    <string name="err_div_zero_x0">无法求解 X0：Y1 - Yc 不能为 0</string>
+    <string name="err_div_zero_y0">无法求解 Y0：X1 - Xc 不能为 0</string>
+    <string name="err_invalid_result">计算结果无效，请检查输入数值范围</string>
+    <string name="btn_clear">清空输入</string>
+    <string name="btn_calculate">计算并保存</string>
+    <string name="history_header">历史记录（%1$d/%2$d）</string>
+    <string name="history_clear_all">清空全部</string>
+    <string name="history_hint">点击任意记录可回填到上方输入框</string>
+    <string name="history_empty">暂无计算记录\n完成一次计算后会自动保存在这里</string>
+    <string name="history_item_badge">#%1$d  求 %2$s = %3$s</string>
+    <string name="history_item_x">X:  X0=%1$s   Xc=%2$s   X1=%3$s</string>
+    <string name="history_item_y">Y:  Y0=%1$s   Yc=%2$s   Y1=%3$s</string>
+    <string name="action_delete">删除</string>
+    <string name="cd_app_icon">Lerp 应用图标</string>
+    <string name="cd_delete_record">删除第 %1$d 条历史记录</string>
+    <string name="cd_clear_all_history">清空全部历史记录</string>
+</resources>

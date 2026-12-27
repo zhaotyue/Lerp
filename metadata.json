@@ -1,0 +1,6 @@
+{
+  "name": "Lerp",
+  "description": "线性插值 / 比例换算计算器，基于 android-slim-template 极简原生 Activity 架构重构",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

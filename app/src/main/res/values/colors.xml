@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_canvas">#F1F5F9</color>
+    <color name="surface_card">#FFFFFF</color>
+    <color name="surface_subtle">#F8FAFC</color>
+    <color name="surface_secondary_btn">#F1F5F9</color>
+    <color name="surface_secondary_btn_pressed">#E2E8F0</color>
+    <color name="border_card">#E2E8F0</color>
+    <color name="border_input">#CBD5E1</color>
+    <color name="border_focused">#2563EB</color>
+
+    <color name="brand_navy_start">#081736</color>
+    <color name="brand_navy_end">#132A5E</color>
+    <color name="brand_cyan">#67E8F9</color>
+    <color name="brand_primary">#2563EB</color>
+    <color name="brand_primary_pressed">#1D4ED8</color>
+    <color name="brand_primary_focus">#60A5FA</color>
+    <color name="brand_primary_soft">#EFF6FF</color>
+
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#475569</color>
+    <color name="text_muted">#64748B</color>
+    <color name="text_hint">#94A3B8</color>
+    <color name="text_on_dark">#FFFFFF</color>
+    <color name="text_on_dark_muted">#C7D2FE</color>
+
+    <color name="success_bg">#ECFDF5</color>
+    <color name="success_border">#10B981</color>
+    <color name="success_text">#065F46</color>
+    <color name="success_accent">#047857</color>
+
+    <color name="error_bg">#FEF2F2</color>
+    <color name="error_border">#FCA5A5</color>
+    <color name="error_text">#B91C1C</color>
+    <color name="danger_action">#DC2626</color>
+
+    <color name="ripple_light">#220F172A</color>
+    <color name="ripple_on_primary">#33FFFFFF</color>
+</resources>
